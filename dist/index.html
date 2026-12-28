@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Company Search | FileSure</title>
+  <meta name="description" content="Find an Indian company by registered name, former name or CIN in a searchable demo directory of 600 fictional companies.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M4 5h33l-6 8H4zm0 12h24l-6 8H4zm0 12h14l-6 8H4z' fill='%232754ee'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./type.css">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.7" cy="10.7" r="7.6"/><path d="m16.3 16.3 5 5"/></symbol>
+    <symbol id="bookmark" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.6L5 21V4a1 1 0 0 1 1-1Z"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-4"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5.5-8 12-8 12S4 15.5 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></symbol>
+    <symbol id="status-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.3"/><path d="m8 12.1 2.7 2.7 5.6-5.6"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="13" rx="2.2"/><path d="M15.5 5V4a1.5 1.5 0 0 0-1.5-1.5H5A2.5 2.5 0 0 0 2.5 5v9A1.5 1.5 0 0 0 4 15.5h1"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="sort-icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h11M4 18h6"/></symbol>
+    <symbol id="prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap topbar">
+      <a class="brand" href="./" aria-label="FileSure home">
+        <svg viewBox="0 0 38 36" aria-hidden="true">
+          <path fill="#2149d9" d="M2 2h35l-6.4 8.6H2z"/>
+          <path fill="#3367ff" d="M2 14h26l-6.4 8.6H2z"/>
+          <path fill="#6b9cff" d="M2 26h16.6L12 35H2z"/>
+        </svg>FileSure
+      </a>
+      <nav aria-label="Company tools">
+        <button id="saved" aria-pressed="false" disabled>
+          <svg class="icon"><use href="#bookmark"/></svg>Saved<span id="savedCount" hidden></span>
+        </button>
+        <span class="separator"></span>
+        <a class="download" href="./companies.csv" download="companies.csv" title="Download all 600 companies as CSV">
+          <svg class="icon"><use href="#download"/></svg><span>Download CSV</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="heading">
+      <div class="wrap hero-wrap">
+        <div class="skyline" aria-hidden="true"></div>
+        <h1 id="heading">Company search</h1>
+        <p>Find Indian companies by name, former name or CIN.</p>
+        <form id="form" role="search" autocomplete="off">
+          <div class="query control">
+            <svg class="icon"><use href="#search"/></svg>
+            <input type="search" id="query" aria-label="Company name, former name or company number (CIN)" placeholder="Enter company name or CIN" spellcheck="false" enterkeyhint="search">
+            <kbd>/</kbd>
+            <button type="button" class="icon-button" id="clear" hidden aria-label="Clear search"><svg class="icon"><use href="#close"/></svg></button>
+          </div>
+          <label class="control dropdown state">
+            <svg class="icon"><use href="#pin"/></svg>
+            <select aria-label="State" id="state"><option value="">All states</option></select>
+            <svg class="icon arrow"><use href="#down"/></svg>
+          </label>
+          <label class="control dropdown status">
+            <svg class="icon"><use href="#status-icon"/></svg>
+            <select aria-label="Status" id="status"><option value="">All statuses</option></select>
+            <svg class="icon arrow"><use href="#down"/></svg>
+          </label>
+          <button type="submit" class="primary" id="submit">Search</button>
+        </form>
+      </div>
+    </section>
+    <section class="wrap directory" aria-labelledby="count">
+      <div class="toolbar">
+        <div class="summary">
+          <h2 id="count" role="status" aria-live="polite">Loading companies…</h2>
+          <button hidden id="reset" class="link">Reset all</button>
+        </div>
+        <label class="dropdown sort">
+          <svg class="icon"><use href="#sort-icon"/></svg>
+          <span id="order">Newest first</span>
+          <select aria-label="Sort by" id="sort">
+            <option value="best" hidden>Best match</option>
+            <option value="newest" selected>Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="name">Name A–Z</option>
+            <option value="capital">Highest capital</option>
+          </select>
+          <svg class="icon arrow"><use href="#down"/></svg>
+        </label>
+      </div>
+      <div class="notice" id="notice" hidden></div>
+      <div class="panel">
+        <table id="results" aria-label="Companies" hidden>
+          <thead><tr>
+            <th scope="col">Company name</th>
+            <th scope="col">State</th>
+            <th scope="col">Status</th>
+            <th scope="col">Incorporated</th>
+            <th scope="col">Paid-up capital</th>
+            <th scope="col"><span class="sr-only">Save</span></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div id="message" hidden></div>
+        <div id="pagination" hidden>
+          <span id="range"></span>
+          <nav id="pages" aria-label="Result pages"></nav>
+        </div>
+      </div>
+      <noscript>JavaScript is required to search. You can still download the full CSV above.</noscript>
+      <footer>FileSure &nbsp;·&nbsp; Demo directory of fictional companies</footer>
+    </section>
+  </main>
+  <dialog id="detail" aria-labelledby="company-title">
+    <button class="icon-button dismiss" aria-label="Close details"><svg class="icon"><use href="#close"/></svg></button>
+    <div id="detailBody"></div>
+    <div id="dialogToast" role="status"></div>
+  </dialog>
+  <div id="toast" role="status"></div>
+</body>
+</html>
