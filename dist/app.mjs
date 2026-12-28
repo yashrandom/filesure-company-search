@@ -5,7 +5,8 @@ const input = $('query'), state = $('state'), status = $('status'), sort = $('so
 const dialog = $('detail');
 const PAGE_SIZE = 10;
 const STORAGE_KEY = 'filesure.saved.v1';
-let index, hits = [], page = 1, onlySaved = false, selected, timer;
+let hits = [], page = 1, count = 0, onlySaved = false, selected, timer;
+let currentRequest, typingTimer, localDirectory;
 let saved = new Set();
 try {
   saved = new Set(JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'));
@@ -59,13 +60,13 @@ function row({record: c, field}, i) {
 }
 
 function renderPage() {
-  const total = Math.ceil(hits.length / PAGE_SIZE);
+  const total = Math.ceil(count / PAGE_SIZE);
   page = Math.min(page, total) || 1;
   const start = (page - 1) * PAGE_SIZE;
-  $('rows').innerHTML = hits.slice(start, start + PAGE_SIZE).map((hit, i) => row(hit, i + start)).join('');
+  $('rows').innerHTML = hits.map(row).join('');
   $('results').hidden = !hits.length;
   $('pagination').hidden = total <= 1;
-  $('range').textContent = (start + 1) + '–' + Math.min(start + PAGE_SIZE, hits.length) + ' of ' + hits.length;
+  $('range').textContent = (start + 1) + '–' + (start + hits.length) + ' of ' + count;
   const pages = $('pages');
   pages.replaceChildren();
   function add(n, label, html) {
@@ -74,9 +75,9 @@ function renderPage() {
     button.ariaLabel = label;
     if (page === n) button.setAttribute('aria-current', 'page');
     button.disabled = n < 1 || n > total;
-    button.onclick = () => {
+    button.onclick = async () => {
       page = n;
-      renderPage();
+      if (!await refresh(false)) return;
       $('count').setAttribute('tabindex', '-1');
       $('count').focus({preventScroll:true});
       $('count').scrollIntoView({block:'start'});
@@ -120,36 +121,128 @@ function empty(issue) {
   }
 }
 
-function refresh(resetPage = true) {
-  if (!index) return;
-  if (resetPage) page = 1;
-  const text = input.value.trim();
-  const result = search(index, {text, state:state.value, status:status.value, sort:sort.value,
-    saved: onlySaved ? saved : null});
-  hits = result.hits;
+// Only the current page travels over the network. Never send a user's
+// bookmarks to the API. Saved searches and outages use the same local scorer.
+async function localSearch(options) {
+  if (!localDirectory) {
+    localDirectory = fetch('./companies.csv').then(async response => {
+      if (!response.ok) throw new Error('CSV unavailable');
+      const records = parseCSV(await response.text());
+      const values = key => [...new Set(records.map(c => c[key]))].sort();
+      return {
+        index: buildIndex(records),
+        filters: {state: values('state'), status: values('status')}
+      };
+    }).catch(error => { localDirectory = null; throw error; });
+  }
+  const {index, filters} = await localDirectory;
+  const {hits: matches, issue} = search(index, options);
+  const total = matches.length;
+  const number = Math.min(options.page, Math.ceil(total / PAGE_SIZE) || 1);
+  const start = (number - 1) * PAGE_SIZE;
+  return {
+    hits: matches.slice(start, start + PAGE_SIZE), total, filters, page: number, issue,
+    approximate: total > 0 && matches.every(hit => hit.approximate)
+  };
+}
+
+async function lookup(options, signal) {
+  if (options.saved || options.text.length > QUERY_LIMIT) return localSearch(options);
+  const params = new URLSearchParams({q: options.text, page: options.page, state: options.state,
+    status: options.status, sort: options.sort});
+  try {
+    const response = await fetch('/api/companies?' + params, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(6000)])
+    });
+    if (!response.ok) throw new Error('Directory API unavailable');
+    const result = await response.json();
+    if (result.pageSize !== PAGE_SIZE || !Array.isArray(result.hits) || !result.filters) {
+      throw new Error('Unexpected directory response');
+    }
+    return result;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    const result = await localSearch(options);
+    return {...result, fallback: true};
+  }
+}
+
+function updateControls() {
   $('clear').hidden = !input.value;
   document.querySelector('kbd').hidden = !!input.value;
   $('reset').hidden = !(onlySaved || input.value || state.value || status.value);
   $('saved').setAttribute('aria-pressed', onlySaved);
   $('savedCount').hidden = !saved.size;
   $('savedCount').textContent = saved.size;
-  $('count').textContent = hits.length + (onlySaved ? ' saved' : '') + (hits.length === 1 ? ' company' : ' companies');
   $('order').textContent = sort.selectedOptions[0].text;
-  $('sort').parentElement.hidden = hits.length < 2;
-  $('message').hidden = !!hits.length;
-  $('notice').hidden = !hits.length || hits.some(hit => !hit.approximate);
-  $('notice').textContent = hits[0]?.field === 'cin'
-    ? 'Close CIN match. Check the company number carefully before using it.'
-    : 'Showing close matches. Check the registered name and CIN.';
-  if (!hits.length) empty(result.issue);
-  renderPage();
 }
 
-function editQuery() {
+async function refresh(resetPage = true) {
+  clearTimeout(typingTimer);
+  currentRequest?.abort();
+  const request = currentRequest = new AbortController();
+  const options = {
+    text: input.value.trim(), state: state.value, status: status.value, sort: sort.value,
+    saved: onlySaved ? saved : null, page: resetPage ? 1 : page
+  };
+  updateControls();
+  const panel = document.querySelector('.panel');
+  panel.setAttribute('aria-busy', 'true');
+  panel.inert = true;
+  const waiting = setTimeout(() => {
+    if (!request.signal.aborted) $('count').textContent = 'Searching…';
+  }, 250);
+  try {
+    const result = await lookup(options, request.signal);
+    if (request.signal.aborted) return false;
+    for (const select of [state, status]) {
+      if (select.options.length === 1) {
+        for (const value of result.filters[select.id]) select.add(new Option(value, value));
+      }
+    }
+    $('saved').disabled = false;
+    hits = result.hits;
+    count = result.total;
+    page = result.page;
+    $('count').textContent = count + (onlySaved ? ' saved' : '') + (count === 1 ? ' company' : ' companies');
+    sort.parentElement.hidden = count < 2;
+    $('message').hidden = !!count;
+    document.querySelector('footer').textContent = result.fallback
+      ? 'Live search unavailable. Showing results from the sample CSV.'
+      : 'FileSure  ·  Demo directory of fictional companies';
+    $('notice').hidden = !result.approximate;
+    $('notice').textContent = hits[0]?.field === 'cin'
+      ? 'Close CIN match. Check the company number carefully before using it.'
+      : 'Showing close matches. Check the registered name and CIN.';
+    if (!count) empty(result.issue);
+    renderPage();
+    return true;
+  } catch (error) {
+    if (request.signal.aborted) return false;
+    console.error(error);
+    $('count').textContent = 'Directory unavailable';
+    $('results').hidden = $('pagination').hidden = $('notice').hidden = true;
+    showMessage('Couldn’t load the company list', 'Check your connection and try again.', 'Try again', () => refresh());
+    return false;
+  } finally {
+    clearTimeout(waiting);
+    if (currentRequest === request) {
+      panel.inert = false;
+      panel.removeAttribute('aria-busy');
+    }
+  }
+}
+
+function editQuery(event) {
   const searching = !!input.value.trim();
   sort.options[0].hidden = !searching;
   sort.value = searching ? 'best' : 'newest';
-  refresh();
+  if (event && searching && input.value.trim().length <= QUERY_LIMIT) {
+    currentRequest?.abort();
+    clearTimeout(typingTimer);
+    updateControls();
+    typingTimer = setTimeout(refresh, 180);
+  } else refresh();
 }
 function clearText() {
   input.value = '';
@@ -188,7 +281,7 @@ async function copy(button, record) {
   }
 }
 
-function save(record, button) {
+async function save(record, button) {
   const id = record.company_number;
   const removing = saved.has(id);
   if (removing) saved.delete(id); else saved.add(id);
@@ -197,7 +290,9 @@ function save(record, button) {
   catch { message += ' for this session only'; }
   const focused = button.matches(':focus-visible');
   const i = button.closest('tr')?.dataset.i;
-  refresh(false);
+  updateControls();
+  if (onlySaved) await refresh(false);
+  else renderPage();
   if (dialog.open) {
     $('detailBody').querySelector('.bookmark').outerHTML = bookmark(record, true);
     $('detailBody').querySelector('.bookmark').focus();
@@ -257,25 +352,4 @@ function fitPlaceholder() {
 phone.addEventListener('change', fitPlaceholder);
 fitPlaceholder();
 
-async function load() {
-  $('message').hidden = true;
-  $('count').textContent = 'Loading companies…';
-  try {
-    const response = await fetch('./companies.csv');
-    if (!response.ok) throw new Error('CSV unavailable');
-    const records = parseCSV(await response.text());
-    index = buildIndex(records);
-    saved = new Set(records.map(c => c.company_number).filter(id => saved.has(id)));
-    for (const select of [state, status]) {
-      const values = [...new Set(records.map(c => c[select.id]))].sort();
-      for (const value of values) select.add(new Option(value, value));
-    }
-    $('saved').disabled = false;
-    editQuery();
-  } catch (error) {
-    console.error(error);
-    $('count').textContent = 'Directory unavailable';
-    showMessage('Couldn’t load the company list', 'Check your connection and try again.', 'Try again', load);
-  }
-}
-load();
+editQuery();
